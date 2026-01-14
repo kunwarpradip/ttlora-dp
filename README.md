@@ -1,2 +1,2 @@
-# ttlora-dp
+# TTLoRA-DP
 A differentially private training framework for TTLoRA extending ghost clipping from private-transformer repo
