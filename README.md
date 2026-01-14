@@ -89,5 +89,5 @@ In this setting, you can find `log_history.json` which logs train perplexity and
 In this setting, you can find `log_history.json`, `priv_metric.json` and `warmup.json`. The `priv_metric.json` tells you about the privacy measures of the run containing, roc_auc and ref_roc_auc (we use this to report MIA AUC) along with different TPRs at FPRs and validation perplexity as well. The `warmup.json` logs validation perplexity changes during the warmup phase along with generalization gap and losses during the training. 
 
 #### Non Private Training with Attack Protocol
-In this setting, you can find, `priv_metric.json` and `warmup.json` logs. 
+In this setting, you can find, `log_history.json`, `priv_metric.json` and `warmup.json` logs. 
 
