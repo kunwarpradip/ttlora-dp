@@ -78,12 +78,10 @@ def priv_measure(
     logger.info(f"************* epoch {epoch} priv_measure *************")
     model.eval()
 
-    (args,) = input_args
-
-    if isinstance(non_dataloader, tuple):
-        non_dataloader = non_dataloader[0]
-    if isinstance(model_ref, tuple):
-        model_ref = model_ref[0]
+    args = input_args[0] if isinstance(input_args, tuple) else input_args
+    non_dataloader = non_dataloader[0] if isinstance(non_dataloader, tuple) else non_dataloader
+    model_ref = model_ref[0] if isinstance(model_ref, tuple) else model_ref
+    
     if args.do_ref_model:
         model_ref.eval()
     
@@ -619,7 +617,7 @@ class Trainer:
         """
         if isinstance(self.precurious_args, tuple):
             attack_args = self.precurious_args[0]
-        if attack_args.attack_stage == "warmup":
+        if attack_args.attack_stage.lower() == "warmup":
             print(type(attack_args))
             print(attack_args)
             if isinstance(self.model_ref, tuple):
@@ -880,7 +878,7 @@ class Trainer:
             #Privacy Measure
             if isinstance(pargs, tuple):
                 unpacked = pargs[0]
-                if getattr(unpacked, "attack_stage", None) == "warmup":
+                if getattr(unpacked, "attack_stage", None).lower() == "warmup":
                     attack_flag = True
             else:
                 if getattr(pargs, "attack_stage", None) == "warmup":

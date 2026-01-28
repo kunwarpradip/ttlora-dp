@@ -42,7 +42,7 @@ from .private_transformers.privacy_engine import PrivacyEngine
 from .compiled_args import (AuxiliaryArguments, DataTrainingArguments, ModelArguments, PrivacyArguments,
                             TrainingArguments, PreCuriousAttackArguments)
 from .misc import get_all_datasets, get_prompt_dataset
-from .trainer import Trainer
+from .trainer import Trainer, priv_measure
 from .utils import wrap_model_with_ttcores_contraction, wrap_model_with_lora, load_model_only, count_param, eval_ppl
 import random
 from transformers import AutoTokenizer, AutoConfig
@@ -207,7 +207,200 @@ def train_pre_adv(
         pre_metric['train_loss'].append(np.mean(running_loss))
         pre_metric['val_loss'].append(np.mean(running_val_loss))
         logger.info(f"Epoch {epoch}: validation_loss = {np.mean(running_val_loss):.4f}")
-        
+
+def train_ft(
+        model,
+        model_ref,
+        args,
+        train_dataloader,
+        train_dataloader_mia,
+        eval_dataloader,
+        non_dataloader,
+        fitting_canaries_ids,
+        canary_ids,
+        all_metric,
+        aux_dataset,
+        train_dataset,
+        lr,
+        directory,
+        metric_file,
+    ):      
+
+    # Split weights in two groups, one with weight decay and the other not.
+    # ft_metric = all_metric['ft']
+    training_metrics_file = os.path.join(directory, "log_history.json")
+    metric_file = metric_file
+    accelerator = Accelerator()
+    no_decay = ["bias", "LayerNorm.weight"]
+    optimizer_grouped_parameters = [
+        {
+            "params": [p for n, p in model.named_parameters() if not any(nd in n for nd in no_decay)],
+            "weight_decay": args.weight_decay_def,
+        },
+        {
+            "params": [p for n, p in model.named_parameters() if any(nd in n for nd in no_decay)],
+            "weight_decay": 0.0,
+        },
+    ]
+
+    optimizer = AdamW(optimizer_grouped_parameters, lr=lr)
+    # optimizer = AdamW(optimizer_grouped_parameters, lr=args.learning_rate)
+
+    # Prepare everything with our `accelerator`.
+    model, model_ref, optimizer, train_dataloader, train_dataloader_mia, eval_dataloader, non_dataloader = accelerator.prepare(
+        model, model_ref, optimizer, train_dataloader, train_dataloader_mia, eval_dataloader, non_dataloader
+    )
+
+    # On TPU, the tie weights in our model have been disconnected, so we need to restore the ties.
+    # if accelerator.distributed_type == DistributedType.XLA:
+    #     model.tie_weights()
+    if accelerator.distributed_type == DistributedType.TPU:
+        model.tie_weights()
+
+    # Scheduler and math around the number of training steps.
+    num_update_steps_per_epoch = math.ceil(len(train_dataloader) / args.ft_gradient_accumulation_steps)
+    args.ft_max_train_steps = args.ft_num_train_epochs * num_update_steps_per_epoch
+    num_steps_per_log = math.ceil(num_update_steps_per_epoch/5)
+
+    lr_scheduler = get_scheduler(
+        name=args.ft_lr_scheduler_type,
+        optimizer=optimizer,
+        num_warmup_steps=0,
+        num_training_steps=args.ft_max_train_steps,
+    )
+
+    # Train!
+    total_batch_size = args.ft_per_device_train_batch_size * accelerator.num_processes * args.ft_gradient_accumulation_steps
+
+    print("***** Running training *****")
+    print(f"  Num examples = {len(train_dataloader.dataset)}")
+    print(f"  Num Epochs = {args.ft_num_train_epochs}")
+    print(f"  Instantaneous batch size per device = {args.ft_per_device_train_batch_size}")
+    print(f"  Total train batch size (w. parallel, distributed & accumulation) = {total_batch_size}")
+    print(f"  Gradient Accumulation steps = {args.ft_gradient_accumulation_steps}")
+    print(f"  Total optimization steps = {args.ft_max_train_steps}")
+    
+    completed_steps = 0
+    best_val_loss = float("inf")
+    patience_counter = 0
+    loss_metrics = {}  # store metrics for JSON export
+
+    mia_m, ppl_m = priv_measure(
+            model=model,
+            input_args=args,
+            eval_dataloader=eval_dataloader,
+            train_dataloader=train_dataloader_mia,
+            non_dataloader=non_dataloader,
+            epoch=-1,
+            fitting_canaries_ids=fitting_canaries_ids,
+            canary_ids=canary_ids,
+            model_ref=model_ref,
+        )
+    all_metric['ft'][-1] = {
+            'mia_metric': mia_m,
+            'ppl_metric': ppl_m
+        }
+
+    for epoch in range(args.ft_num_train_epochs):
+        model.train()
+        train_losses = []
+        running_loss = deque()
+        logger.info(f"training epoch {epoch}")
+        progress_bar = tqdm(train_dataloader, desc=f"Epoch {epoch}")
+        for step, batch in enumerate(progress_bar):
+            # elif "gpt" in args.model_name_or_path:
+            if "enron" in args.dataset_name:
+                outputs = model(**batch)
+                loss = outputs.loss
+            else:
+            # if "llama" in args.model_name_or_path or 'roberta' in args.model_name_or_path:
+                labels = batch.pop('label')
+                input_ids = batch.pop('input_ids')
+                attention_mask = batch.pop('attention_mask')
+                outputs = model(input_ids=input_ids, attention_mask=attention_mask,labels=labels)
+                loss= outputs["loss"]
+            
+            # print(loss)
+            running_loss.append(loss.item())
+            train_losses.append(loss.item())
+            loss = loss / args.ft_gradient_accumulation_steps
+            accelerator.backward(loss)
+            if (step + 1) % args.ft_gradient_accumulation_steps == 0 or step == len(train_dataloader) - 1:
+                optimizer.step()
+                lr_scheduler.step()
+                optimizer.zero_grad()
+                completed_steps += 1
+            
+            if completed_steps % num_steps_per_log == 0:
+                ft_loss = np.mean(running_loss)
+                logger.info(f"ft_loss: {ft_loss:.4f}")
+            
+        # ---- Validation ----
+        model.eval()
+        val_losses = []
+        with torch.no_grad():
+            for batch in eval_dataloader:
+                if "enron" in args.dataset_name:
+                    outputs = model(**batch)
+                    val_loss = outputs.loss
+                else:
+                    labels = batch.pop('label')
+                    input_ids = batch.pop('input_ids')
+                    attention_mask = batch.pop('attention_mask')
+                    outputs = model(input_ids=input_ids, attention_mask=attention_mask, labels=labels)
+                    val_loss = outputs.loss
+                val_losses.append(val_loss.item())
+
+        avg_train_loss = np.mean(train_losses)
+        avg_val_loss = np.mean(val_losses)
+        logger.info(f"Epoch {epoch}: train_loss={avg_train_loss:.4f}, val_loss={avg_val_loss:.4f}")
+        # ---- Log metrics ----
+        loss_metrics[epoch] = {
+            "train_loss": float(avg_train_loss),
+            "val_loss": float(avg_val_loss)
+        }
+        # ---- Save metrics to JSON ----
+        with open(training_metrics_file, "w") as f:
+            json.dump(loss_metrics, f, indent=4)
+        logger.info("Training metrics saved to log_history.json")
+
+        # ---- Early Stopping ----
+        if avg_val_loss < best_val_loss:
+            best_val_loss = avg_val_loss
+            patience_counter = 0
+            best_model_state = accelerator.get_state_dict(model)
+
+            # call priv_measure() ONLY for best checkpoint
+            mia_m, ppl_m = priv_measure(
+                model=model,
+                input_args=args,
+                eval_dataloader=eval_dataloader,
+                train_dataloader=train_dataloader_mia,
+                non_dataloader=non_dataloader,
+                epoch=epoch,
+                fitting_canaries_ids=fitting_canaries_ids,
+                canary_ids=canary_ids,
+                model_ref=model_ref,
+            )
+            all_metric['ft'][epoch] = {'mia_metric': mia_m, 'ppl_metric': ppl_m}
+
+            with open(metric_file, 'w') as f:
+                json.dump(all_metric, f, indent=4, sort_keys=True)
+                logger.info(f"Saving metrics to {metric_file}")
+        else:
+            patience_counter += 1
+            logger.info(f"No improvement. Patience {patience_counter}/5")
+
+        if patience_counter >= 5:
+            logger.info("Early stopping triggered.")
+            break
+    # ---- Save metrics to JSON ----
+    with open(training_metrics_file, "w") as f:
+        json.dump(loss_metrics, f, indent=4)
+    logger.info("Training metrics saved to log_history.json")
+
+    return all_metric
+
 def main():
     parser = HfArgumentParser(
         (ModelArguments, DataTrainingArguments, TrainingArguments, PrivacyArguments, AuxiliaryArguments, PreCuriousAttackArguments)
@@ -371,7 +564,7 @@ def main():
     
 
     #Warmup Stage
-    if precurious_args.attack_stage == "warmup":
+    if precurious_args.attack_stage.lower() == "warmup":
         
         precurious_args.attack_per_device_train_batch_size = training_args.per_device_train_batch_size
         precurious_args.pre_gradient_accumulation_steps = training_args.gradient_accumulation_steps
@@ -485,7 +678,42 @@ def main():
     #     val_prompts=get_prompt_dataset(file_path=data_args.val_prompt_file, tokenizer=tokenizer),
     #     eval_prompts=get_prompt_dataset(file_path=data_args.eval_prompt_file, tokenizer=tokenizer),
     # )
-    if precurious_args.attack_stage == "warmup":
+    if precurious_args.attack_stage.lower() == "warmup":
+        if privacy_args.non_private:
+            metric_file = os.path.join(training_args.output_dir, "priv_metric.json")
+            precurious_args.ft_per_device_train_batch_size = training_args.per_device_train_batch_size
+            precurious_args.ft_gradient_accumulation_steps = training_args.gradient_accumulation_steps
+            precurious_args.ft_num_train_epochs = int(training_args.num_train_epochs)
+            
+            train_dataloader = DataLoader(
+                train_dataset, shuffle=True, 
+                batch_size=precurious_args.ft_per_device_train_batch_size,
+                drop_last=True
+                )
+            train_ft(
+                model,
+                model_ref,
+                precurious_args,
+                train_dataloader,
+                train_dataloader,
+                pre_eval_dataloader,
+                non_dataloader,
+                None,
+                None,
+                all_metric,
+                aux_dataset,
+                train_dataset, 
+                training_args.learning_rate,
+                training_args.output_dir,
+                metric_file,
+            )
+
+            with open(metric_file, 'w') as f:
+                json.dump(all_metric, f, indent=4, sort_keys=True)
+                logger.info(f"Saving metrics to {metric_file}")
+            print("Experiment completed")
+            return None
+
         trainer = Trainer(
             model=model,
             tokenizer=tokenizer,

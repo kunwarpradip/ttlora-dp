@@ -1,4 +1,10 @@
 peft,dataset,rank,nonprivate,epsilon,lr,train_bs,grad_acc_steps,epochs,attack_stage,pre_num_epochs
-fft,ptb,0,no,0.5,1e-4,8,4,2,warmup,2
-lora,ptb,2,no,0.5,5e-3,8,4,2,warmup,2
-ttlora,ptb,2,no,0.5,5e-4,8,4,2,warmup,2
+fft,enron,0,yes,0,1e-4,8,4,200,Warmup,5
+lora,enron,2,yes,0,5e-4,8,4,200,Warmup,5
+ttlora,enron,2,yes,0,5e-3,8,4,200,Warmup,5
+fft,enron,0,no,0.5,1e-4,8,4,15,Warmup,2
+lora,enron,2,no,0.5,5e-4,8,4,15,Warmup,2
+ttlora,enron,2,no,0.5,5e-3,8,4,15,Warmup,2
+fft,enron,0,no,0.5,1e-4,8,4,15,None,2
+lora,enron,2,no,0.5,5e-4,8,4,15,None,2
+ttlora,enron,2,no,0.5,5e-3,8,4,15,None,2

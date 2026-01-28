@@ -91,7 +91,8 @@ def get_all_datasets(config, tokenizer, data_args, model_args, attack_args, **_)
         elif 'ptb' in data_args.task_mode:
             raw_datasets = load_from_disk("datasets/ptb")
         data_collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
-        if "warmup" in attack_args.attack_stage:
+        if attack_args.attack_stage.lower() == "warmup":
+        # if "warmup" in attack_args.attack_stage:
             #split datasets into 3 parts 
             total_train_dataset, eval_dataset = preprocess_data(data_args, raw_datasets, tokenizer, None, None)
             aux_dataset, train_dataset, non_dataset = load_aux_data(attack_args, total_train_dataset, data_args, None)

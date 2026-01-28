@@ -58,7 +58,7 @@ def main():
             reader = csv.DictReader(f)
             for row in reader:
                 # Dynamically build the CLI arguments for each row in the CSV
-                output_dir = f"runs/{row['peft']}__dataset{row['dataset']}_rank{row['rank']}_eps{row['epsilon']}_lr{row['lr']}_eff_BS{int(row['train_bs'])*int(row['grad_acc_steps'])}"
+                output_dir = f"runs/{row['peft']}_nonprivate_{row['nonprivate']}_dataset{row['dataset']}_rank{row['rank']}_eps{row['epsilon']}_lr{row['lr']}_eff_BS{int(row['train_bs'])*int(row['grad_acc_steps'])}"
                 current_args = base_command + [
                     "--target_epsilon", row['epsilon'],
                     "--learning_rate", row['lr'],
@@ -93,6 +93,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-

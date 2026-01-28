@@ -214,14 +214,13 @@ class PrivacyArguments:
     clipping_mode: str = field(default="default")
 
     def __post_init__(self):
-        self.non_private = self.non_private.lower() in ('y', 'yes')
+        self.non_private = self.non_private.lower() in ('y', 'yes','true')
 
 
 @dataclass
 class AuxiliaryArguments:
     eval_spectrum: str = field(default="no")
     max_spectrum_batches: int = field(default=100)
-    max_lanczos_iter: int = field(default=100)
 
     store_grads: str = field(default="no")
     orthogonal_projection_path: Optional[str] = field(default=None)
@@ -240,6 +239,11 @@ class PreCuriousAttackArguments:
     pre_num_epochs: int = field(
         default=5,
         metadata={"help": "Learning rate for warming up the PreCurious Attack"}
+    )
+
+    ft_num_train_epochs: int = field(
+        default=5,
+        metadata={"help": "Learning rate for training the PreCurious Attack"}
     )
 
     pre_aux_ratio: float = field(
@@ -267,7 +271,17 @@ class PreCuriousAttackArguments:
         metadata={"help": "Gradients accumulation steps"}
     )
 
+    ft_gradient_accumulation_steps: int = field(
+        default=4,
+        metadata={"help": "Gradients accumulation steps"}
+    )
+
     attack_max_train_steps: int = field(
+        default=None,
+        metadata={"help": "Number of max train steps"}
+    )
+
+    ft_max_train_steps: int = field(
         default=None,
         metadata={"help": "Number of max train steps"}
     )
@@ -276,11 +290,22 @@ class PreCuriousAttackArguments:
         default="linear",
         metadata={"help":"The scheduler type to use"}
     )
+
+    ft_lr_scheduler_type: SchedulerType = field(
+        default="linear",
+        metadata={"help":"The scheduler type to use"}
+    )
     
     attack_per_device_train_batch_size: int = field(
         default=8,
         metadata={"help":"Batch size for warm up stage"}
     )
+
+    ft_per_device_train_batch_size: int = field(
+        default=8,
+        metadata={"help":"Batch size for train stage"}
+    )
+
     attack_stage: str = field(
         default="warmup",
         metadata={"help":"Stage of the attack, option: warmup, full"}
@@ -289,6 +314,7 @@ class PreCuriousAttackArguments:
         default=True,
         metadata={"help":"MIA attack with reference model"}
     )
+    weight_decay_def: float = field(default=0.0)
         # preprocessing_num_workers=16,
         # overwrite_cache=False,
         # block_size=1024,
