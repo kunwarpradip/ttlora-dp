@@ -1,0 +1,8 @@
+__pycache__
+runs
+codes/__pycache__
+data_utils/__pycache__
+private_transformers/__pycache__
+private_transformers/accounting/__pycache__
+gpt2/checkpoints/.cache
+datasets/ptb/*/cache-*
